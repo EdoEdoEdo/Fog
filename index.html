@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fog</title>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
+    html, body { width:100%; height:100%; overflow:hidden; cursor:none; background:#111111; }
+    canvas { position:fixed; inset:0; display:block; }
+
+    /* ── FOG text ── */
+    #fog-text-wrap {
+      position:fixed;
+      inset:0;
+      z-index:5;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      pointer-events:none;
+    }
+    #fog-text {
+      font-family:'Cormorant Garamond', Georgia, serif;
+      font-size: clamp(120px, 22vw, 260px);
+      font-weight:300;
+      letter-spacing:.25em;
+      color:rgba(255,255,255,.30);
+      filter: url(#fog-filter);
+      user-select:none;
+      line-height:1;
+    }
+    /* ── UI ── */
+    #ui {
+      position:fixed; inset:0; z-index:10;
+      display:flex; flex-direction:column;
+      justify-content:space-between;
+      padding:28px 36px 32px;
+      pointer-events:none;
+    }
+    nav {
+      display:flex; justify-content:space-between; align-items:flex-start;
+      pointer-events:all;
+    }
+    .logo {
+      font-family:'Helvetica Neue', Helvetica, Arial, sans-serif;
+      font-size:11px; font-weight:400;
+      letter-spacing:.12em;
+      font-style: italic;
+      text-decoration: line-through;
+      text-decoration-thickness: 1px;
+      color:rgba(255,255,255,.35);
+      cursor:none;
+      user-select:none;
+      transition: color .3s;
+    }
+    .logo:hover { color:rgba(0,0,0,.85); }
+    .links { display:flex; gap:36px; align-items:center; }
+    .links a {
+      font-family:'Helvetica Neue', Helvetica, Arial, sans-serif;
+      font-size:9px; font-weight:400;
+      letter-spacing:.22em;
+      text-transform:uppercase;
+      color:rgba(255,255,255,.22);
+      text-decoration:none;
+      cursor:none;
+      transition:color .3s;
+      display:block;
+      will-change:transform;
+    }
+    .links a:hover { color:rgba(0,0,0,.85); }
+    .bottom {
+      display:flex; justify-content:flex-start; align-items:flex-end;
+      pointer-events:all;
+    }
+    .exp {
+      font-family:'Helvetica Neue', Helvetica, Arial, sans-serif;
+      font-size:8px; font-weight:400;
+      letter-spacing:.28em;
+      text-transform:uppercase;
+      color:rgba(255,255,255,.18);
+      user-select:none;
+      text-decoration:none;
+      cursor:none;
+      transition:color .3s;
+    }
+    .exp:hover { color:rgba(0,0,0,.85); }
+
+    @media (max-width: 768px) {
+      #orb { display: none; }
+      #ui { padding: 20px 24px 28px; }
+      .links { gap: 24px; }
+    }
+
+    #orb {
+      position:fixed;
+      width:22px; height:22px;
+      background:rgba(255,255,255,.75);
+      border-radius:50%;
+      pointer-events:none;
+      z-index:10;
+      transform:translate(-50%,-50%);
+      box-shadow:
+        0 0  28px 14px rgba(255,255,255,.18),
+        0 0  80px 40px rgba(255,255,255,.10),
+        0 0 180px 80px rgba(255,255,255,.05);
+      filter: blur(1.5px);
+    }
+  </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="orb"></div>
+
+<!-- SVG filter for wavy distortion -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <filter id="fog-filter" x="-20%" y="-20%" width="140%" height="140%">
+      <feTurbulence
+        id="fog-turb"
+        type="turbulence"
+        baseFrequency="0.012 0.008"
+        numOctaves="3"
+        seed="1"
+        result="noise"/>
+      <feDisplacementMap
+        in="SourceGraphic"
+        in2="noise"
+        scale="18"
+        xChannelSelector="R"
+        yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
+
+<div id="fog-text-wrap">
+  <span id="fog-text">FOG</span>
+</div>
+
+
+
+<div id="ui">
+  <nav>
+    <a href="https://www.edoedoedo.it/" target="_blank" class="logo nav-item">EDOEDOEDO</a>
+    <div class="links">
+      <a href="#" class="nav-item">Work</a>
+      <a href="#" class="nav-item">About</a>
+      <a href="#" class="nav-item">Contact</a>
+    </div>
+  </nav>
+  <div class="bottom">
+    <a href="https://github.com/EdoEdoEdo" target="_blank" class="exp nav-item">Experiment — Fog · 2026</a>
+  </div>
+</div>
+
+<script>
+const gl = document.getElementById('c')
+  .getContext('webgl', { alpha:false });
+let W = window.innerWidth, H = window.innerHeight;
+
+// ── Shaders ──────────────────────────────────────────────
+const VS = `
+attribute vec2 p;
+varying vec2 v;
+void main(){ v=p*.5+.5; gl_Position=vec4(p,0.,1.); }`;
+
+const FS = `
+precision highp float;
+varying vec2 v;
+uniform vec2  res;
+uniform vec2  mouse;
+uniform float time;
+
+float hash(vec2 p){
+  p=fract(p*vec2(127.1,311.7));
+  p+=dot(p,p+19.19);
+  return fract(p.x*p.y);
+}
+float vn(vec2 p){
+  vec2 i=floor(p),f=fract(p);
+  f=f*f*(3.-2.*f);
+  return mix(
+    mix(hash(i),       hash(i+vec2(1,0)),f.x),
+    mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
+}
+float fbm(vec2 p){
+  float s=0.,a=.5;
+  mat2 r=mat2(.8,.6,-.6,.8);
+  for(int i=0;i<6;i++){ s+=a*vn(p); p=r*p*2.1; a*=.48; }
+  return s;
+}
+
+void main(){
+  vec2 asp = vec2(res.x/res.y, 1.);
+  float t  = time * 0.042;
+
+  // upward + horizontal drift
+  vec2 drift = vec2(t, -t * 0.35);
+
+  vec2 q = vec2(
+    fbm(v*2.0 + drift + vec2(0.00, 0.00)),
+    fbm(v*1.8 + drift + vec2(5.20, 0.00))
+  );
+  vec2 q2 = vec2(
+    fbm(v*2.4 + 2.0*q + drift*0.5 + vec2(t*0.43, 2.30)),
+    fbm(v*2.1 + 2.0*q + drift*0.5 + vec2(t*0.55, 8.10))
+  );
+
+  // cursor disturbance — push fog UVs away from mouse
+  vec2 mDiff = (v - mouse) * asp;
+  float mDist = length(mDiff);
+  vec2 mDir   = mDist > .001 ? normalize(mDiff) : vec2(0.,1.);
+  float push  = smoothstep(0.28, 0.0, mDist) * 0.10;
+  vec2 fogUv  = v + mDir * push;
+
+  float fog = fbm(fogUv*2.5 + 3.0*q2 + vec2(t*.38, 1.7));
+
+  // fog is in range ~0.3..0.7 — remap to 0..1
+  fog = smoothstep(.28, .72, fog);
+
+  // light from cursor
+  vec2 d = (v - mouse) * asp;
+  float dist = length(d);
+  float light = pow(max(0., 1. - dist/0.36), 3.2);
+
+  // background: warm-grey (#1a1a1a = .10)
+  vec3 bg  = vec3(.068, .068, .072);
+  // fog colour: slightly lighter grey
+  vec3 fogCol = vec3(.38, .38, .40);
+  // lit fog: near white
+  vec3 litCol = vec3(.92, .92, .95);
+
+  // compose: bg + fog layer + light
+  vec3 col = bg;
+  col = mix(col, fogCol, fog * 0.18);              // dim fog always
+  col = mix(col, litCol, fog * light * 0.88);       // bright where light hits
+  // add a halo even outside the fog
+  col += vec3(.88,.88,.92) * light * 0.07;
+
+  gl_FragColor = vec4(col, 1.);
+}`;
+
+// ── compile ──────────────────────────────────────────────
+function sh(type, src){
+  const s=gl.createShader(type);
+  gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog=gl.createProgram();
+gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));
+gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+const buf=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const ap=gl.getAttribLocation(prog,'p');
+gl.enableVertexAttribArray(ap);
+gl.vertexAttribPointer(ap,2,gl.FLOAT,false,0,0);
+
+const uTime  = gl.getUniformLocation(prog,'time');
+const uMouse = gl.getUniformLocation(prog,'mouse');
+const uRes   = gl.getUniformLocation(prog,'res');
+const uRadius = gl.getUniformLocation(prog,'radius');
+let   curR = 0.36;
+
+function resize(){
+  W=window.innerWidth; H=window.innerHeight;
+  document.getElementById('c').width=W;
+  document.getElementById('c').height=H;
+  gl.viewport(0,0,W,H);
+  gl.useProgram(prog);
+  gl.uniform2f(uRes,W,H);
+}
+resize();
+
+// ── mouse ────────────────────────────────────────────────
+const orb=document.getElementById('orb');
+let rx=W/2, ry=H/2;
+let ox=W/2, oy=H/2;   // orb (lagged)
+let sx=.5,  sy=.5;    // shader (smoother)
+let gx=.5,  gy=.5;    // gl target
+let targetR  = 0.36;  // shader light radius
+let targetSz = 22;    // orb CSS size px
+let targetOp = 0.75;  // orb opacity
+
+// Nav hover — expand light
+document.querySelectorAll('.nav-item').forEach(el => {
+  el.addEventListener('mouseenter', () => {
+    targetR  = 0.72;
+    targetSz = 52;
+    targetOp = 1.0;
+  });
+  el.addEventListener('mouseleave', () => {
+    targetR  = 0.36;
+    targetSz = 22;
+    targetOp = 0.75;
+    el.style.transform = '';
+  });
+  el.addEventListener('mousemove', e => {
+    const r  = el.getBoundingClientRect();
+    const tx = (e.clientX - r.left - r.width  * .5) * .3;
+    const ty = (e.clientY - r.top  - r.height * .5) * .3;
+    el.style.transform = `translate(${tx}px,${ty}px)`;
+  });
+});
+
+window.addEventListener('mousemove', e=>{
+  rx=e.clientX; ry=e.clientY;
+  gx=e.clientX/W; gy=e.clientY/H;
+});
+
+// Touch — same as mouse
+window.addEventListener('touchmove', e=>{
+  e.preventDefault();
+  const t = e.touches[0];
+  rx=t.clientX; ry=t.clientY;
+  gx=t.clientX/W; gy=t.clientY/H;
+}, { passive: false });
+
+window.addEventListener('touchstart', e=>{
+  const t = e.touches[0];
+  rx=t.clientX; ry=t.clientY;
+  gx=t.clientX/W; gy=t.clientY/H;
+}, { passive: true });
+
+
+// ── Animate SVG turbulence for wavy text ────────────────────────
+const fogTurb = document.getElementById('fog-turb');
+const fogEl   = document.getElementById('fog-text');
+let fogSeed   = 0;
+let curOpacity = 0.55;
+
+function animFog() {
+  requestAnimationFrame(animFog);
+  // proximity — distance from cursor to text center
+  const rect   = fogEl.getBoundingClientRect();
+  const cx     = rect.left + rect.width  / 2;
+  const cy     = rect.top  + rect.height / 2;
+  const dist   = Math.sqrt((rx-cx)**2 + (ry-cy)**2);
+  const maxD   = Math.max(rect.width, rect.height) * 0.85;
+  const prox   = Math.max(0, 1 - dist / maxD);
+  const target = 0.30 + prox * 0.65;   // 0.30 dim → 0.95 fully lit
+
+  curOpacity += (target - curOpacity) * 0.05;
+  fogEl.style.color = `rgba(255,255,255,${curOpacity.toFixed(3)})`;
+
+  // speed up slightly when lit
+  fogSeed += 0.002 + prox * 0.005;
+
+  // gentle turbulence stays constant
+  const bf  = 0.012 + Math.sin(fogSeed * 0.4) * 0.003;
+  const bf2 = 0.008 + Math.cos(fogSeed * 0.3) * 0.002;
+  fogTurb.setAttribute('baseFrequency', bf.toFixed(4) + ' ' + bf2.toFixed(4));
+  fogTurb.setAttribute('seed', (fogSeed * 8) % 100);
+}
+requestAnimationFrame(animFog);
+
+// ── loop ────────────────────────────────────────────────
+let t0=null;
+function frame(ts){
+  requestAnimationFrame(frame);
+  if(!t0) t0=ts;
+  const t=(ts-t0)*.001;
+
+  ox+=(rx-ox)*.10; oy+=(ry-oy)*.10;
+  orb.style.left=ox+'px'; orb.style.top=oy+'px';
+
+  // lerp orb size and light radius
+  curR += (targetR - curR) * 0.08;
+  const curSz = parseFloat(orb.style.width) || 22;
+  const newSz = curSz + (targetSz - curSz) * 0.08;
+  const curOp = parseFloat(orb.style.opacity) || 0.55;
+  const newOp = curOp + (targetOp - curOp) * 0.08;
+  orb.style.width   = newSz + 'px';
+  orb.style.height  = newSz + 'px';
+  orb.style.opacity = newOp;
+  gl.uniform1f(uRadius, curR);
+
+  sx+=(gx-sx)*.07; sy+=(gy-sy)*.07;
+
+  gl.useProgram(prog);
+  gl.uniform1f(uTime,t);
+  gl.uniform2f(uMouse,sx,1.-sy);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+}
+requestAnimationFrame(frame);
+window.addEventListener('resize',resize);
+</script>
+</body>
+</html>
